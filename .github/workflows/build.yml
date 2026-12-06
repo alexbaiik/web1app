@@ -1,0 +1,65 @@
+name: Build APK
+run-name: build ${{ inputs.job_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: Job ID
+        required: true
+        type: string
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      JOB: ${{ inputs.job_id }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Build
+        run: |
+          set -eo pipefail
+          mkdir -p work && unzip -q "jobs/$JOB/source.zip" -d work
+          SETTINGS=$(find work -maxdepth 4 \( -name settings.gradle -o -name settings.gradle.kts \) | head -n1)
+          if [ -z "$SETTINGS" ]; then echo "settings.gradle tidak ditemukan di ZIP" | tee build.log; exit 1; fi
+          ROOT=$(dirname "$SETTINGS")
+          echo "Project root: $ROOT" | tee build.log
+          cd "$ROOT"
+          if [ -f gradlew ]; then
+            chmod +x gradlew
+            ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee -a "$GITHUB_WORKSPACE/build.log"
+          else
+            gradle assembleDebug --no-daemon --stacktrace 2>&1 | tee -a "$GITHUB_WORKSPACE/build.log"
+          fi
+
+      - name: Collect APK
+        run: |
+          mkdir -p out
+          find work -path "*build/outputs/apk*" -name "*.apk" -exec cp {} out/ \;
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk-${{ inputs.job_id }}
+          path: out/*.apk
+          if-no-files-found: ignore
+          retention-days: 1
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: log-${{ inputs.job_id }}
+          path: build.log
+          if-no-files-found: ignore
+          retention-days: 1
